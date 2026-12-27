@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { CONTACT_LIMITS, contactErrorMessage } from "@/lib/contact";
 
 const translations = {
   ja: {
@@ -51,6 +52,7 @@ export default function ContactContent() {
     message: "",
   });
   const [status, setStatus] = useState<"idle" | "submitting" | "success" | "error">("idle");
+  const [errorMessage, setErrorMessage] = useState("");
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,10 +76,12 @@ export default function ContactContent() {
         setStatus("success");
         setFormData({ name: "", email: "", subject: "", message: "" });
       } else {
+        setErrorMessage(contactErrorMessage(response.status, data, t.error));
         setStatus("error");
       }
     } catch (error) {
       console.error("Error:", error);
+      setErrorMessage(t.error);
       setStatus("error");
     }
   };
@@ -123,6 +127,7 @@ export default function ContactContent() {
                     type="text"
                     id="name"
                     name="name"
+                    maxLength={CONTACT_LIMITS.name}
                     value={formData.name}
                     onChange={handleChange}
                     required
@@ -142,6 +147,7 @@ export default function ContactContent() {
                     type="email"
                     id="email"
                     name="email"
+                    maxLength={CONTACT_LIMITS.email}
                     value={formData.email}
                     onChange={handleChange}
                     required
@@ -161,6 +167,7 @@ export default function ContactContent() {
                     type="text"
                     id="subject"
                     name="subject"
+                    maxLength={CONTACT_LIMITS.subject}
                     value={formData.subject}
                     onChange={handleChange}
                     required
@@ -179,6 +186,7 @@ export default function ContactContent() {
                   <textarea
                     id="message"
                     name="message"
+                    maxLength={CONTACT_LIMITS.message}
                     value={formData.message}
                     onChange={handleChange}
                     required
@@ -196,7 +204,7 @@ export default function ContactContent() {
 
                 {status === "error" && (
                   <div className="p-4 bg-red-500/10 border border-red-500/30 rounded-lg text-sm text-red-400">
-                    {t.error}
+                    {errorMessage}
                   </div>
                 )}
 
