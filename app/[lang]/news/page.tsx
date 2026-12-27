@@ -2,15 +2,15 @@ import Link from "next/link";
 import { getBlogClient, type Blog } from "@/lib/microcms";
 
 type Props = {
-  params: {
+  params: Promise<{
     lang: "ja" | "en";
-  };
+  }>;
 };
 
 export const revalidate = 60;
 
 export default async function NewsListPage({ params }: Props) {
-  const { lang } = params;
+  const { lang } = await params;
   const client = getBlogClient(lang);
 
   const data = await client.getList<Blog>({

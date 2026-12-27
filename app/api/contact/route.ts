@@ -1,30 +1,47 @@
 import { NextRequest, NextResponse } from "next/server";
 import nodemailer from "nodemailer";
+import { escapeHtml, parseContact } from "@/lib/contact";
+import { isRateLimited } from "@/lib/rateLimit";
+
+const RATE_LIMIT_REQUESTS = 5;
+const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 
 export async function POST(request: NextRequest) {
-  let language = "ja"; // デフォルト言語
+  let language: "ja" | "en" = "ja"; // デフォルト言語
   try {
     const body = await request.json();
-    const {
-      name,
-      email,
-      subject,
-      message,
-      language: bodyLanguage,
-      lang,
-    } = body;
-    language = bodyLanguage || lang || "ja";
+    language = (body?.language || body?.lang) === "en" ? "en" : "ja";
 
     // バリデーション
-    if (!name || !email || !subject || !message) {
+    const contact = parseContact(body);
+    if (!contact) {
       return NextResponse.json(
         {
           error:
             language === "en"
-              ? "Please fill in all fields"
-              : "すべての項目を入力してください",
+              ? "Please fill in every field and check your email address."
+              : "未入力の項目がないか、メールアドレスに誤りがないかをご確認ください。",
         },
         { status: 400 }
+      );
+    }
+    const { name, email, subject, message } = contact;
+
+    const ip =
+      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+      request.headers.get("x-real-ip") ||
+      "unknown";
+    if (
+      isRateLimited(`contact:${ip}`, RATE_LIMIT_REQUESTS, RATE_LIMIT_WINDOW_MS)
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            language === "en"
+              ? "Too many requests. Please try again later."
+              : "送信回数が多すぎます。時間をおいてからお試しください。",
+        },
+        { status: 429 }
       );
     }
 
@@ -39,11 +56,8 @@ export async function POST(request: NextRequest) {
         messageLabel: "メッセージ",
         autoReplySubject: "【自動返信】お問い合わせありがとうございます",
         autoReplyTitle: "お問い合わせありがとうございます",
-        greeting: "様",
         thankYou:
-          "この度は、お問い合わせいただき誠にありがとうございます。\n以下の内容でお問い合わせを受け付けいたしました。",
-        subjectLabel2: "【お問い合わせ内容】",
-        messageLabel2: "【メッセージ】",
+          "この度は、お問い合わせいただき誠にありがとうございます。\nお問い合わせを受け付けいたしました。",
         responseTime:
           "通常1〜2営業日以内にご返信いたします。\n今しばらくお待ちください。",
         closing: "今後ともよろしくお願いいたします。",
@@ -58,11 +72,8 @@ export async function POST(request: NextRequest) {
         messageLabel: "Message",
         autoReplySubject: "[Auto Reply] Thank you for your inquiry",
         autoReplyTitle: "Thank you for your inquiry",
-        greeting: "",
         thankYou:
-          "Thank you for contacting us.\nWe have received your inquiry with the following details:",
-        subjectLabel2: "[Subject]",
-        messageLabel2: "[Message]",
+          "Thank you for contacting us.\nWe have received your inquiry.",
         responseTime:
           "We typically respond within 1-2 business days.\nPlease wait for our reply.",
         closing: "We look forward to working with you.",
@@ -70,7 +81,7 @@ export async function POST(request: NextRequest) {
       },
     };
 
-    const t = texts[language as "ja" | "en"] || texts.ja;
+    const t = texts[language];
     const tAdmin = texts.ja; // 管理者へのメールは常に日本語
 
     // Nodemailerの設定
@@ -101,33 +112,25 @@ ${message}
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
           <h2 style="color: #0ABAB5; margin-bottom: 20px;">${tAdmin.adminTitle}</h2>
           <div style="margin-bottom: 20px;">
-            <p style="margin: 8px 0;"><strong>${tAdmin.nameLabel}:</strong> ${name}</p>
-            <p style="margin: 8px 0;"><strong>${tAdmin.emailLabel}:</strong> ${email}</p>
-            <p style="margin: 8px 0;"><strong>${tAdmin.subjectLabel}:</strong> ${subject}</p>
+            <p style="margin: 8px 0;"><strong>${tAdmin.nameLabel}:</strong> ${escapeHtml(name)}</p>
+            <p style="margin: 8px 0;"><strong>${tAdmin.emailLabel}:</strong> ${escapeHtml(email)}</p>
+            <p style="margin: 8px 0;"><strong>${tAdmin.subjectLabel}:</strong> ${escapeHtml(subject)}</p>
           </div>
           <div style="margin-top: 20px;">
             <p style="margin-bottom: 8px;"><strong>${tAdmin.messageLabel}:</strong></p>
-            <p style="white-space: pre-wrap; line-height: 1.6; color: #333;">${message}</p>
+            <p style="white-space: pre-wrap; line-height: 1.6; color: #333;">${escapeHtml(message)}</p>
           </div>
         </div>
       `,
     };
 
-    // 送信者への自動返信メール（シンプルなUI）
+    // 送信者への自動返信メール（定型文）
     const autoReplyMailOptions = {
       from: process.env.SMTP_FROM || process.env.SMTP_USER,
       to: email,
       subject: t.autoReplySubject,
       text: `
-${name}${t.greeting ? ` ${t.greeting}` : ""}
-
 ${t.thankYou}
-
-${t.subjectLabel2}
-${subject}
-
-${t.messageLabel2}
-${message}
 
 ${t.responseTime}
 
@@ -138,11 +141,7 @@ ${t.companyName}
       `,
       html: `
         <div style="font-family: Arial, sans-serif; padding: 20px;">
-          <p>${name}${t.greeting ? ` ${t.greeting}` : ""}</p>
           <p>${t.thankYou.replace(/\n/g, "<br>")}</p>
-          <p><strong>${t.subjectLabel2}</strong> ${subject}</p>
-          <p><strong>${t.messageLabel2}</strong></p>
-          <p style="white-space: pre-wrap;">${message}</p>
           <p>${t.responseTime.replace(/\n/g, "<br>")}</p>
           <p>${t.closing}</p>
           <p style="margin-top: 20px; color: #666; font-size: 12px;">${
